@@ -115,6 +115,13 @@ message:
     reloadlang:
       success: "<green>언어 항목 리로드됨"
 
+  wiring:
+    instructions: "<insn>포트를 오른쪽 클릭</insn>해서 연결, <insn>전선을 들지 않거나</insn> <insn>원래 포트를 오른쪽 클릭</insn>해서 취소"
+    wiring: "전선 %wires%개가 필요합니다 (%total%개 보유 중)"
+    too_long: "<red>와이어는 %blocks%블록 이상 길어질 수 없습니다"
+    obstructed: "<red>전선 막힘"
+    more_wires: "<red>전선이 충분하지 않습니다 (필요한 양: %total%개, 보유한 양: %wires%개)"
+
 gui:
   scroll:
     up: "위로 스크롤"
@@ -546,85 +553,86 @@ unit:
       abbr: "q"
 
   blocks:
-    singular: "블록"
-    plural: "블록"
+    one: "블록"
+    other: "블록"
   blocks_per_second:
-    singular: "블록/초"
-    plural: "블록/초"
+    one: "블록/초"
     abbr: "블록/초"
   chunks:
-    singular: "청크"
-    plural: "청크"
+    one: "청크"
+    other: "청크"
   hearts:
-    singular: "하트"
-    plural: "하트"
+    one: "하트"
+    other: "하트"
     abbr: "❤"
   percent:
-    singular: "퍼센트"
-    plural: "퍼센트"
+    one: "퍼센트"
+    other: "퍼센트"
     abbr: "%"
   research_points:
-    singular: "연구 포인트"
-    plural: "연구 포인트"
+    one: "연구 포인트"
+    other: "연구 포인트"
   celsius:
-    singular: "°C"
-    plural: "°C"
+    one: "°C"
+    other: "°C"
     abbr: "°C"
   buckets:
-    singular: "양동이"
-    plural: "양동이"
+    one: "양동이"
+    other: "양동이"
     abbr: "B"
   buckets_per_second:
-    singular: "양동이/초"
-    plural: "양동이/초"
+    one: "양동이/초"
+    other: "양동이/초"
     abbr: "B/초"
   buckets_per_item:
-    singular: "양동이/아이템"
-    plural: "양동이/아이템"
+    one: "양동이/아이템"
+    other: "양동이/아이템"
     abbr: "B/아이템"
   days:
-    singular: "일"
-    plural: "일"
+    one: "일"
+    other: "일"
     abbr: "일"
   hours:
-    singular: "시간"
-    plural: "시간"
+    one: "시간"
+    other: "시간"
     abbr: "시"
   minutes:
-    singular: "분"
-    plural: "분"
+    one: "분"
+    other: "분"
     abbr: "분"
   seconds:
-    singular: "초"
-    plural: "초"
+    one: "초"
+    other: "초"
     abbr: "초"
   joules:
-    singular: "줄"
-    plural: "줄"
+    one: "줄"
+    other: "줄"
     abbr: "J"
   watts:
-    singular: "와트"
-    plural: "와트"
+    one: "와트"
+    other: "와트"
     abbr: "W"
   experience:
-    singular: "경험치 포인트"
-    plural: "경험치 포인트"
+    one: "경험치 포인트"
+    other: "경험치 포인트"
     abbr: "경험치 포인트"
   experience_per_second:
-    singular: "경험치 포인트/초"
-    plural: "경험치 포인트/초"
+    one: "경험치 포인트/초"
+    other: "경험치 포인트/초"
     abbr: "경험치 포인트/초"
   items:
-    singular: "개"
-    plural: "개"
+    one: "개"
+    other: "개"
   items_per_second:
-    singular: "개/초"
-    plural: "개/초"
+    one: "개/초"
+    other: "개/초"
     abbr: "개/초"
   stacks:
-    singular: "스택"
-    plural: "스택"
+    one: "스택"
+    other: "스택"
+  cycles:
+    one: "번"
+    other: "번"
   cycles_per_second:
-    singular: "번/초"
-    plural: "번/초"
-    abbr: "번/초"
+    one: "번/초"
+    other: "번/초"
