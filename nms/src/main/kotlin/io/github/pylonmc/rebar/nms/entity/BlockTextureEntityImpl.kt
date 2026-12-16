@@ -24,8 +24,9 @@ import net.minecraft.util.LightCoordsUtil
 import net.minecraft.util.Mth
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityType
+import net.minecraft.world.entity.EntityTypes
 import net.minecraft.world.entity.Pose
-import net.minecraft.world.entity.PositionMoveRotation
+import net.minecraft.world.entity.PositionPath
 import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.Vec3
@@ -122,7 +123,7 @@ class BlockTextureEntityImpl : BlockTextureEntity, SyncedDataHolder {
     constructor(block: RebarBlock) {
         this.block = block
         this.neighborPositions = IMMEDIATE_FACES.map { BlockPosition.asLong(block.block.getRelative(it)) }
-        this.id = Bukkit.getUnsafe().nextEntityId()
+        this.id = Bukkit.getUnsafe().nextEntityId(block.block.world)
         this.uuid = Mth.createInsecureUUID(Entity.SHARED_RANDOM)
         this.entityData = EntityDataAccess.fakedDataBuilder(this, NmsDisplay.ItemDisplay::class.java).apply {
             // An ItemDisplay's class hierarchy is Entity -> Display -> ItemDisplay, so to fake it we need to define all the data parameters for all 3 classes identically
@@ -210,7 +211,7 @@ class BlockTextureEntityImpl : BlockTextureEntity, SyncedDataHolder {
         set(value) = entityData.set(EntityDataAccess.DISPLAY_DATA_BRIGHTNESS_OVERRIDE_ID, value?.let { LightCoordsUtil.pack(value.blockLight, value.skyLight) } ?: -1)
 
     override var itemStack: ItemStack?
-        get() = entityData.get(EntityDataAccess.ITEM_DISPLAY_DATA_ITEM_STACK_ID).asBukkitCopy()
+        get() = CraftItemStack.asBukkitCopy(entityData.get(EntityDataAccess.ITEM_DISPLAY_DATA_ITEM_STACK_ID))
         set(value) = entityData.set(EntityDataAccess.ITEM_DISPLAY_DATA_ITEM_STACK_ID, (value as? CraftItemStack)?.handle ?: NmsItemStack.EMPTY)
     override var itemDisplayTransform: ItemDisplay.ItemDisplayTransform
         get() = ItemDisplay.ItemDisplayTransform.entries[entityData.get(EntityDataAccess.ITEM_DISPLAY_DATA_ITEM_DISPLAY_ID).toInt()]
@@ -256,7 +257,7 @@ class BlockTextureEntityImpl : BlockTextureEntity, SyncedDataHolder {
     private fun addViewer(playerId: UUID, distanceSquared: Double) {
         sendPacket(playerId, ClientboundAddEntityPacket(
             id, uuid, position.x, position.y, position.z, 0f, 0f,
-            EntityType.ITEM_DISPLAY, 0, Vec3(0.0, 0.0, 0.0), 0.0
+            EntityTypes.ITEM_DISPLAY, 0, Vec3(0.0, 0.0, 0.0), 0.0
         ))
 
         val dataValues = entityData.nonDefaultValues ?: mutableListOf()
@@ -329,7 +330,7 @@ class BlockTextureEntityImpl : BlockTextureEntity, SyncedDataHolder {
         this.refreshesFrozen = true
         this.refreshesFrozenExpireTime = System.currentTimeMillis() + 1000L
 
-        val positionPacket = ClientboundEntityPositionSyncPacket(id, PositionMoveRotation(this.position, ZERO_VEC, 0.0F, 0.0F), false)
+        val positionPacket = ClientboundEntityPositionSyncPacket(id, PositionPath.of(this.position), 0.0F, 0.0F, false)
         for (viewer in viewers.toSet()) {
             sendPacket(viewer, ClientboundBundlePacket(mutableListOf<Packet<in ClientGamePacketListener>>(
                 positionPacket,

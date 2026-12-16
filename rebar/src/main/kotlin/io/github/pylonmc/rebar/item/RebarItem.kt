@@ -18,6 +18,8 @@ import org.bukkit.NamespacedKey
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataContainer
 import org.jetbrains.annotations.Contract
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.contract
 
 /**
  * RebarItems are wrappers around ItemStacks that allow you to easily add extra functionality.
@@ -32,7 +34,7 @@ import org.jetbrains.annotations.Contract
 open class RebarItem(val stack: ItemStack) : Keyed {
 
     private val key =
-        stack.persistentDataContainer.get(RebarItemSchema.rebarItemKeyKey, RebarSerializers.NAMESPACED_KEY)!!
+        stack.persistentDataContainer.get(RebarItemSchema.rebarItemKeyKey)!!
 
     /**
      * Additional data about the item's type.
@@ -98,6 +100,7 @@ open class RebarItem(val stack: ItemStack) : Keyed {
      */
     open fun place(context: BlockCreateContext): RebarBlock? = schema.place(context)
 
+    @OptIn(ExperimentalContracts::class)
     companion object {
 
         private val nameWarningsSuppressed: MutableSet<NamespacedKey> = mutableSetOf()
@@ -116,7 +119,7 @@ open class RebarItem(val stack: ItemStack) : Keyed {
             if (isNameValid) {
                 val translator = schema.addon.translator
                 for (locale in schema.addon.translator.languages) {
-                    if (!translator.canTranslate(name!!.key(), locale)) {
+                    if (!translator.canTranslateExact(name!!.key(), locale)) {
                         Rebar.logger.warning(
                             "${schema.key.namespace} is missing a name translation key for item ${schema.key} (locale: ${locale.displayName} | expected translation key: ${
                                 ItemStackBuilder.nameKey(
@@ -129,27 +132,30 @@ open class RebarItem(val stack: ItemStack) : Keyed {
             }
         }
 
-        private fun register(schema: RebarItemSchema) {
+        private fun register(schema: RebarItemSchema): RebarItemRegistrationContext {
             if (schema.key !in nameWarningsSuppressed) {
                 checkName(schema)
             }
             RebarRegistry.ITEMS.register(schema)
 
-            // pre-merge configs and check for constructor errors
-            schema.getRebarItem()
+            if (!Rebar.loading) {
+                // pre-merge configs and check for constructor errors
+                schema.createNewRebarItem()
+            }
+
+            return RebarItemRegistrationContext.of(schema)
         }
 
         @JvmStatic
-        @JvmOverloads
-        fun register(itemClass: Class<out RebarItem>, template: ItemStack, rebarBlockKey: NamespacedKey? = null) =
-            register(RebarItemSchema(itemClass, template, rebarBlockKey))
+        fun register(itemClass: Class<out RebarItem>, template: ItemStack) =
+            register(RebarItemSchema(itemClass, template))
 
-        inline fun <reified T: RebarItem>register(template: ItemStack, rebarBlockKey: NamespacedKey? = null) =
-            register(T::class.java, template, rebarBlockKey)
+        inline fun <reified T: RebarItem> register(template: ItemStack) =
+            register(T::class.java, template)
 
         /**
-         * Gets a RebarItem from an ItemStack if the item is a Rebar item
-         * Returns null if the ItemStack is not a Rebar item
+         * Gets a RebarItem from an [ItemStack] if the item is a Rebar item
+         * Returns null if the [ItemStack] is not a Rebar item
          *
          * If you only want [RebarItem]s of a specific type, use the class specific method for better performance,
          * it will check the underlying [RebarItemSchema.itemClass] *before* it constructs the [RebarItem]
@@ -164,8 +170,8 @@ open class RebarItem(val stack: ItemStack) : Keyed {
         }
 
         /**
-         * Converts a regular ItemStack to a RebarItem of class [clazz]
-         * Returns null if the ItemStack is not a Rebar item or is not of the specified [clazz]
+         * Converts a regular [ItemStack] to a [RebarItem] of class [clazz]
+         * Returns null if the [ItemStack] is not a Rebar item or is not of the specified [clazz]
          */
         @JvmStatic
         @Contract("null -> null")
@@ -175,11 +181,14 @@ open class RebarItem(val stack: ItemStack) : Keyed {
             if (!schema.isType(clazz)) return null
             return schema.itemClass.cast(schema.loadConstructor.invoke(stack)) as T?
         }
-
+        /**
+         * Converts a regular [ItemStack] to a [RebarItem] of class [T]
+         * Returns null if the [ItemStack] is not a Rebar item or is not of the specified class
+         */
         @JvmSynthetic
-        inline fun <reified T : RebarItem> from(stack: ItemStack?): T? {
-            val rebarItem = fromStack(stack) ?: return null
-            return rebarItem as? T
+        inline fun <reified T> fromStack(stack: ItemStack?): T? {
+            contract { returnsNotNull() implies (stack != null) }
+            return fromStack(stack, T::class.java)
         }
 
         /**
@@ -188,6 +197,7 @@ open class RebarItem(val stack: ItemStack) : Keyed {
         @JvmStatic
         @Contract("null -> false")
         fun isRebarItem(stack: ItemStack?): Boolean {
+            contract { returns(true) implies (stack != null) }
             return stack != null && stack.persistentDataContainer.has(RebarItemSchema.rebarItemKeyKey)
         }
 
@@ -197,8 +207,19 @@ open class RebarItem(val stack: ItemStack) : Keyed {
         @JvmStatic
         @Contract("null, _ -> false")
         fun isRebarItem(stack: ItemStack?, clazz: Class<*>): Boolean {
+            contract { returns(true) implies (stack != null) }
             val schema = RebarItemSchema.fromStack(stack) ?: return false
             return schema.isType(clazz)
+        }
+
+        /**
+         * Checks if [stack] is a Rebar item castable to [T].
+         */
+        @JvmSynthetic
+        @JvmName("isRebarItemReified")
+        inline fun <reified T> isRebarItem(stack: ItemStack?): Boolean {
+            contract { returns(true) implies (stack != null) }
+            return isRebarItem(stack, T::class.java)
         }
 
         /**

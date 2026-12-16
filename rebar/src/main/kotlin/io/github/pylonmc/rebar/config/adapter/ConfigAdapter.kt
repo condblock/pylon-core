@@ -1,6 +1,7 @@
 package io.github.pylonmc.rebar.config.adapter
 
-import io.github.pylonmc.rebar.fluid.tags.FluidTemperature
+import io.github.pylonmc.rebar.block.BlockTypeWrapper
+import io.github.pylonmc.rebar.fluid.properties.FluidTemperature
 import io.github.pylonmc.rebar.item.ItemTypeWrapper
 import io.github.pylonmc.rebar.registry.RebarRegistry
 import io.github.pylonmc.rebar.util.RandomizedSound
@@ -8,14 +9,9 @@ import net.kyori.adventure.sound.Sound
 import org.bukkit.Bukkit
 import org.bukkit.NamespacedKey
 import org.bukkit.Registry
-import org.joml.Vector2d
-import org.joml.Vector2f
-import org.joml.Vector2i
-import org.joml.Vector3d
-import org.joml.Vector3f
-import org.joml.Vector3i
+import org.joml.*
 import java.lang.reflect.Type
-import java.util.Locale
+import java.util.*
 
 /**
  * Provides instructions on how to deserialize a specific type of value.
@@ -145,11 +141,15 @@ interface ConfigAdapter<T> {
         @JvmField val ITEM_TYPE_WRAPPER = KEYED.fromGetter { ItemTypeWrapper(it) }
         @JvmField val ITEM_TAG = ItemTagConfigAdapter
         @JvmField val ITEM_CHOICE = ItemChoiceConfigAdapter
+        @JvmField val BLOCK_CHOICE = BlockChoiceConfigAdapter
         @JvmField val REBAR_FLUID = KEYED.fromRegistry(RebarRegistry.FLUIDS)
         @JvmField val FLUID_TEMPERATURE = ENUM.from<FluidTemperature>()
         @JvmField val FLUID_CHOICE = FluidChoiceConfigAdapter
         @JvmField val FLUID_OR_ITEM = FluidOrItemConfigAdapter
         @JvmField val FLUID_WITH_AMOUNT = FluidWithAmountConfigAdapter
+
+        @JvmField val BLOCK_TYPE_WRAPPER = KEYED.fromGetter { BlockTypeWrapper(it) }
+        @JvmField val BLOCK_TAG = BlockTagConfigAdapter
         // @formatter:on
 
         private inline fun <reified T : Number> numberAdapter(

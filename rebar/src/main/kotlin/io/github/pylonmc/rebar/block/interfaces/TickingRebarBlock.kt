@@ -15,9 +15,10 @@ import io.github.pylonmc.rebar.util.position.position
 import io.github.pylonmc.rebar.util.rebarKey
 import kotlinx.coroutines.*
 import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.jetbrains.annotations.ApiStatus
-import java.util.IdentityHashMap
+import java.util.*
 
 /**
  * Represents a block that 'ticks' (does something at a fixed time interval).
@@ -50,14 +51,21 @@ interface TickingRebarBlock {
      * The interval at which the [tick] function is called. You should generally use [setTickInterval]
      * in your place constructor instead of overriding this.
      */
-    val tickInterval
+    val tickInterval: Int
         get() = tickingData.tickInterval
+
+    /**
+     * How many times the block ticks per second
+     */
+    @get:ApiStatus.NonExtendable
+    val ticksPerSecond: Double
+        get() = 20.0 / tickInterval
 
     /**
      * Whether the [tick] function should be called asynchronously. You should generally use
      * [setAsync] in your place constructor instead of overriding this.
      */
-    val isAsync
+    val isAsync: Boolean
         get() = tickingData.isAsync
 
     /**
@@ -99,7 +107,7 @@ interface TickingRebarBlock {
             var job: Job?,
         )
 
-        private val tickingBlockKey = rebarKey("ticking_block_data")
+        private val tickingBlockKey = rebarKey("ticking_block_data", RebarSerializers.TICKING_BLOCK_DATA)
 
         private val tickingBlocks = IdentityHashMap<TickingRebarBlock, TickingBlockData>()
 
@@ -107,7 +115,7 @@ interface TickingRebarBlock {
         private fun onDeserialize(event: RebarBlockDeserializeEvent) {
             val block = event.rebarBlock
             if (block is TickingRebarBlock) {
-                event.pdc.get(tickingBlockKey, RebarSerializers.TICKING_BLOCK_DATA)?.let { tickingBlocks[block] = it }
+                event.pdc.get(tickingBlockKey)?.let { tickingBlocks[block] = it }
             }
         }
 
@@ -115,11 +123,11 @@ interface TickingRebarBlock {
         private fun onSerialize(event: RebarBlockSerializeEvent) {
             val block = event.rebarBlock
             if (block is TickingRebarBlock) {
-                event.pdc.set(tickingBlockKey, RebarSerializers.TICKING_BLOCK_DATA, tickingBlocks[block] ?: return)
+                event.pdc.set(tickingBlockKey, tickingBlocks[block] ?: return)
             }
         }
 
-        @EventHandler
+        @EventHandler(priority = EventPriority.MONITOR)
         private fun onUnload(event: RebarBlockUnloadEvent) {
             val block = event.rebarBlock
             if (block is TickingRebarBlock) {

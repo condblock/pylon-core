@@ -8,9 +8,10 @@ import io.github.pylonmc.rebar.fluid.RebarFluid
 import io.github.pylonmc.rebar.util.FLUID_EPSILON
 import io.github.pylonmc.rebar.util.rebarKey
 import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.jetbrains.annotations.ApiStatus
-import java.util.IdentityHashMap
+import java.util.*
 import kotlin.math.max
 
 /**
@@ -134,7 +135,7 @@ interface FluidBufferRebarBlock : FluidRebarBlock {
      * Removes from a fluid buffer only if the new amount of fluid is greater
      * than zero and fits in the buffer.
      *
-     * @return true only if the buffer was added to successfully
+     * @return true only if the buffer was removed from successfully
      */
     fun removeFluid(fluid: RebarFluid, amount: Double): Boolean {
         return setFluid(fluid, fluidData(fluid).amount - amount)
@@ -164,8 +165,7 @@ interface FluidBufferRebarBlock : FluidRebarBlock {
             var output: Boolean,
         )
 
-        private val fluidBuffersKey = rebarKey("buffer_fluid_block_fluid_buffers")
-        private val fluidBuffersType = RebarSerializers.MAP.mapTypeFrom(RebarSerializers.REBAR_FLUID, RebarSerializers.FLUID_BUFFER_DATA)
+        private val fluidBuffersKey = rebarKey("buffer_fluid_block_fluid_buffers", RebarSerializers.MAP.mapTypeFrom(RebarSerializers.REBAR_FLUID, RebarSerializers.FLUID_BUFFER_DATA))
 
         private val bufferFluidBlocks = IdentityHashMap<FluidBufferRebarBlock, MutableMap<RebarFluid, FluidBufferData>>()
 
@@ -173,7 +173,7 @@ interface FluidBufferRebarBlock : FluidRebarBlock {
         private fun onDeserialize(event: RebarBlockDeserializeEvent) {
             val block = event.rebarBlock
             if (block is FluidBufferRebarBlock) {
-                event.pdc.get(fluidBuffersKey, fluidBuffersType)?.toMutableMap()?.let { bufferFluidBlocks[block] = it }
+                event.pdc.get(fluidBuffersKey)?.toMutableMap()?.let { bufferFluidBlocks[block] = it }
             }
         }
 
@@ -181,11 +181,11 @@ interface FluidBufferRebarBlock : FluidRebarBlock {
         private fun onSerialize(event: RebarBlockSerializeEvent) {
             val block = event.rebarBlock
             if (block is FluidBufferRebarBlock) {
-                event.pdc.set(fluidBuffersKey, fluidBuffersType, bufferFluidBlocks[block] ?: return)
+                event.pdc.set(fluidBuffersKey, bufferFluidBlocks[block] ?: return)
             }
         }
 
-        @EventHandler
+        @EventHandler(priority = EventPriority.MONITOR)
         private fun onUnload(event: RebarBlockUnloadEvent) {
             val block = event.rebarBlock
             if (block is FluidBufferRebarBlock) {

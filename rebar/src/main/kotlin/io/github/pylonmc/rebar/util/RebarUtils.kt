@@ -3,6 +3,7 @@
 
 package io.github.pylonmc.rebar.util
 
+import com.google.common.base.Preconditions
 import io.github.pylonmc.rebar.Rebar
 import io.github.pylonmc.rebar.addon.RebarAddon
 import io.github.pylonmc.rebar.block.BlockListener
@@ -10,23 +11,27 @@ import io.github.pylonmc.rebar.config.ConfigSection
 import io.github.pylonmc.rebar.config.ContributorConfig
 import io.github.pylonmc.rebar.config.adapter.ConfigAdapter
 import io.github.pylonmc.rebar.datatypes.RebarSerializers
+import io.github.pylonmc.rebar.entity.interfaces.InteractableRebarItemDisplay
 import io.github.pylonmc.rebar.i18n.customMiniMessage
 import io.github.pylonmc.rebar.item.ItemTypeWrapper
+import io.github.pylonmc.rebar.item.RebarItem
 import io.github.pylonmc.rebar.item.RebarItemSchema
 import io.github.pylonmc.rebar.item.interfaces.ProjectileRebarItemHandler
-import io.github.pylonmc.rebar.item.RebarItem
 import io.github.pylonmc.rebar.nms.NmsAccessor
 import io.github.pylonmc.rebar.registry.RebarRegistry
 import io.github.pylonmc.rebar.util.position.BlockPosition
 import io.github.pylonmc.rebar.util.position.position
 import io.papermc.paper.datacomponent.DataComponentType
 import io.papermc.paper.datacomponent.DataComponentTypes
+import io.papermc.paper.persistence.PersistentDataContainerView
+import io.papermc.paper.persistence.PersistentDataKey
 import io.papermc.paper.registry.keys.tags.BlockTypeTagKeys
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.TranslationArgumentLike
+import net.kyori.adventure.text.format.Style
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.*
@@ -34,9 +39,6 @@ import org.bukkit.attribute.Attribute
 import org.bukkit.block.Block
 import org.bukkit.block.BlockFace
 import org.bukkit.block.data.BlockData
-import org.bukkit.entity.Entity
-import org.bukkit.entity.LivingEntity
-import org.bukkit.entity.Player
 import org.bukkit.entity.*
 import org.bukkit.event.Event
 import org.bukkit.inventory.EquipmentSlot
@@ -61,10 +63,7 @@ import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
 import java.util.function.Consumer
 import kotlin.coroutines.CoroutineContext
-import kotlin.math.absoluteValue
-import kotlin.math.max
-import kotlin.math.round
-import kotlin.math.roundToInt
+import kotlin.math.*
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -72,8 +71,7 @@ import kotlin.reflect.KProperty
  * Checks whether a [NamespacedKey] is from [addon]
  */
 @JvmName("isKeyFromAddon")
-fun NamespacedKey.isFromAddon(addon: RebarAddon): Boolean
-    = namespace == addon.key.namespace
+fun NamespacedKey.isFromAddon(addon: RebarAddon): Boolean = namespace == addon.key.namespace
 
 /**
  * Converts an orthogonal vector to a [BlockFace]
@@ -187,8 +185,8 @@ fun rotateVectorToFace(vector: Vector3d, face: BlockFace) = when (face) {
  * @param face Must be a horizontal cardinal direction (north, east, south, west)
  * @return The rotated vector
  */
-fun rotateFaceToReference(referenceFace: BlockFace, face: BlockFace)
-    = vectorToBlockFace(rotateVectorToFace(face.direction.toVector3d(), referenceFace))
+fun rotateFaceToReference(referenceFace: BlockFace, face: BlockFace) =
+    vectorToBlockFace(rotateVectorToFace(face.direction.toVector3d(), referenceFace))
 
 /**
  * @return Whether [vector] is a cardinal direction
@@ -200,8 +198,7 @@ fun isCardinalDirection(vector: Vector3i) = (vector.x != 0 && vector.y == 0 && v
 /**
  * @return Whether [vector] is a cardinal direction
  */
-fun isCardinalDirection(vector: Vector3f)
-    = (vector.x.absoluteValue > 1.0e-6 && vector.y.absoluteValue < 1.0e-6 && vector.z.absoluteValue < 1.0e-6)
+fun isCardinalDirection(vector: Vector3f) = (vector.x.absoluteValue > 1.0e-6 && vector.y.absoluteValue < 1.0e-6 && vector.z.absoluteValue < 1.0e-6)
         || (vector.x.absoluteValue < 1.0e-6 && vector.y.absoluteValue > 1.0e-6 && vector.z.absoluteValue < 1.0e-6)
         || (vector.x.absoluteValue < 1.0e-6 && vector.y.absoluteValue < 1.0e-6 && vector.z.absoluteValue > 1.0e-6)
 
@@ -293,6 +290,9 @@ fun perpendicularImmediateFaces(face: BlockFace): List<BlockFace> {
 
 @JvmSynthetic
 internal fun rebarKey(key: String): NamespacedKey = NamespacedKey(Rebar, key)
+
+@JvmSynthetic
+internal fun <C : Any> rebarKey(key: String, type: PersistentDataType<*, C>): PersistentDataKey<C> = PersistentDataKey.of(rebarKey(key), type)
 
 @JvmSynthetic
 internal fun Class<*>.findConstructorMatching(vararg types: Class<*>): MethodHandle? {
@@ -410,13 +410,26 @@ inline fun <T : Any> ItemStack.editDataOrSet(
  *
  * @param value The value to set. If this is null, the key will be removed from the container
  */
-fun <P, C> PersistentDataContainer.setNullable(key: NamespacedKey, type: PersistentDataType<P, C>, value: C?) {
+fun <P, C : Any> PersistentDataContainer.setNullable(key: NamespacedKey, type: PersistentDataType<P, C>, value: C?) {
     if (value != null) {
         set(key, type, value)
     } else {
         remove(key)
     }
 }
+
+/**
+ * Wrapper around [PersistentDataContainer.set] that allows nullable values to be passed
+ *
+ * @param value The value to set. If this is null, the key will be removed from the container
+ */
+fun <C : Any> PersistentDataContainer.setNullable(key: PersistentDataKey<C>, value: C?) = setNullable(key.key(), key.dataType(), value)
+
+fun <C : Any> PersistentDataContainer.getOrSupply(key: NamespacedKey, type: PersistentDataType<*, C>, default: () -> C): C {
+    return get(key, type) ?: default()
+}
+
+fun <C : Any> PersistentDataContainerView.getOrSupply(key: PersistentDataKey<C>, default: () -> C): C = get(key) ?: default()
 
 /**
  * Acts as a property delegate for stuff contained inside a [PersistentDataContainer]
@@ -454,6 +467,28 @@ fun <T> persistentData(
     type: PersistentDataType<*, T & Any>,
     default: T
 ) = persistentData(key, type) { default }
+
+/**
+ * Acts as a property delegate for stuff contained inside a [PersistentDataContainer]
+ * For example:
+ * ```
+ * val numberOfTimesJumped: Int by persistentData(NamespacedKey(yourPlugin, "jumped"), PersistentDataType.INTEGER) { 0 }
+ * ```
+ */
+@JvmSynthetic
+inline fun <T> persistentData(
+    key: PersistentDataKey<T & Any>,
+    crossinline default: () -> T
+) = persistentData(key.key(), key.dataType(), default)
+
+/**
+ * Same as [persistentData] but with a default value that is constant
+ */
+@JvmSynthetic
+fun <T> persistentData(
+    key: PersistentDataKey<T & Any>,
+    default: T
+) = persistentData(key) { default }
 
 @get:JvmSynthetic
 val Player.pdc: PersistentDataContainer
@@ -534,14 +569,13 @@ private val contributorsCache: MutableMap<RebarAddon, List<ContributorConfig>> =
 val Block.replaceableOrAir: Boolean
     get() = type.isAir || isReplaceable
 
-fun ItemStack.vanillaDisplayName(): Component
-    = effectiveName().let {
-        val wrapped = Component.translatable("chat.square_brackets", it)
-        if (!this.isEmpty) {
-            wrapped.hoverEvent(this.asHoverEvent())
-        }
-        return wrapped
+fun ItemStack.vanillaDisplayName(): Component = effectiveName().let {
+    val wrapped = Component.translatable("chat.square_brackets", it)
+    if (!this.isEmpty) {
+        wrapped.hoverEvent(this.asHoverEvent())
     }
+    return wrapped
+}
 
 val Component.plainText: String
     get() = PlainTextComponentSerializer.plainText().serialize(this)
@@ -558,7 +592,7 @@ fun blocksBetween(from: BlockPosition, to: BlockPosition): List<Block> = NmsAcce
  */
 fun blocksOnPath(from: BlockPosition, to: BlockPosition): List<Block> {
     val originBlock = from.block
-    val offset = to.location
+    val offset = to.toLocation()
         .subtract(originBlock.location)
         .toVector().toVector3i()
 
@@ -594,7 +628,7 @@ fun findClosestPointBetweenSkewLines(p1: Vector3f, d1: Vector3f, p2: Vector3f, d
  *
  * @return Supposing the equation of the line is p1 + t*d1, returns the t representing the closest point
  *
- * @see <a href="https://math.stackexchange.com/questions/1905533/find-perpendicular-distance-from-point-to-line-in-3d">
+ * @see <a href="https://math.stackexchange.com/questions/1905533/find-perpendicular-distance-from-point-to-line-in-3d">https://math.stackexchange.com/questions/1905533/find-perpendicular-distance-from-point-to-line-in-3d</a>
  */
 fun findClosestPointToOtherPointOnLine(p: Vector3f, p1: Vector3f, d1: Vector3f): Float {
     val v = Vector3f(p).sub(p1)
@@ -609,7 +643,7 @@ fun findClosestPointToOtherPointOnLine(p: Vector3f, p1: Vector3f, d1: Vector3f):
  * @param p1 The starting point of the line
  * @param d1 The direction of the line
  *
- * @see <a href="https://math.stackexchange.com/questions/1905533/find-perpendicular-distance-from-point-to-line-in-3d">
+ * @see <a href="https://math.stackexchange.com/questions/1905533/find-perpendicular-distance-from-point-to-line-in-3d">https://math.stackexchange.com/questions/1905533/find-perpendicular-distance-from-point-to-line-in-3d</a>
  */
 fun findClosestDistanceBetweenLineAndPoint(p: Vector3f, p1: Vector3f, d1: Vector3f): Float {
     val t = max(0.0F, findClosestPointToOtherPointOnLine(p, p1, d1))
@@ -617,25 +651,42 @@ fun findClosestDistanceBetweenLineAndPoint(p: Vector3f, p1: Vector3f, d1: Vector
     return (Vector3f(closestPoint).sub(p)).length()
 }
 
-@JvmSynthetic
-internal fun getTargetEntity(player: Player, maxDistanceBetweenRayAndEntity: Float): Entity? {
-    val range = player.getAttribute(Attribute.ENTITY_INTERACTION_RANGE)!!.value
-    val entities = player.getNearbyEntities(range, range, range)
-    val eyeLocation = player.eyeLocation.toVector().toVector3f()
-    val eyeDirection = player.eyeLocation.getDirection().toVector3f()
+sealed interface PlayerTarget {
 
-    for (entity in entities) {
-        val distance = findClosestDistanceBetweenLineAndPoint(
-            entity.location.toVector().toVector3f(),
-            eyeLocation,
-            eyeDirection
-        )
-        if (distance <= maxDistanceBetweenRayAndEntity) {
-            return entity
+    val location: Location
+
+    data class TargetBlock(val block: Block, override val location: Location) : PlayerTarget
+    data class TargetEntity(val entity: Entity, override val location: Location) : PlayerTarget
+    data class TargetInteractableItemDisplay(val display: InteractableRebarItemDisplay, override val location: Location) : PlayerTarget
+}
+
+/**
+ * Gets the target block/entity of a player, including [InteractableRebarItemDisplay]s
+ */
+fun Player.getTargetIncludingInteractableDisplays(): PlayerTarget? {
+    val targets = mutableListOf<PlayerTarget>()
+
+    rayTraceBlocks(getAttribute(Attribute.BLOCK_INTERACTION_RANGE)!!.value)?.let {
+        targets.add(PlayerTarget.TargetBlock(it.hitBlock!!, it.hitPosition.toLocation(world)))
+    }
+
+    val eyeLocation = eyeLocation
+    val entityRange = getAttribute(Attribute.ENTITY_INTERACTION_RANGE)!!.value.toFloat()
+    rayTraceEntities(ceil(entityRange).toInt())?.let {
+        if (it.hitPosition.distanceSquared(eyeLocation.toVector()) <= entityRange * entityRange) {
+            targets.add(PlayerTarget.TargetEntity(it.hitEntity!!, it.hitPosition.toLocation(world)))
         }
     }
 
-    return null
+    InteractableRebarItemDisplay.getClosestIntersectedEntity(
+        world,
+        eyeLocation.toVector().toVector3f(),
+        eyeLocation.direction.toVector3f() * entityRange
+    )?.let { (entity, loc) ->
+        targets.add(PlayerTarget.TargetInteractableItemDisplay(entity, Vector.fromJOML(loc).toLocation(world)))
+    }
+
+    return targets.minByOrNull { it.location.distanceSquared(eyeLocation) }
 }
 
 fun pickaxeMineable() = Registry.BLOCK.getTag(BlockTypeTagKeys.MINEABLE_PICKAXE)
@@ -671,8 +722,7 @@ val DISALLOW_PLAYERS_FROM_ADDING_ITEMS_HANDLER = Consumer<ItemPreUpdateEvent> { 
 class MachineUpdateReason : UpdateReason
 
 // https://minecraft.wiki/w/Breaking#Calculation
-fun getBlockBreakTicks(tool: ItemStack, block: Block)
-    = round(100 * block.type.getHardness() / block.getDestroySpeed(tool, true))
+fun getBlockBreakTicks(tool: ItemStack, block: Block) = round(100 * block.type.getHardness() / block.getDestroySpeed(tool, true))
 
 /**
  * Schedules the entity to be removed next tick
@@ -696,17 +746,13 @@ fun CoroutineContext.createChildContext(): CoroutineContext = this + Job(this[Jo
 fun Entity.hasTracker() = NmsAccessor.instance.hasTracker(this)
 
 fun Projectile.sourceItem(): ItemStack? {
-    return when(this) {
+    return when (this) {
         is ThrowableProjectile -> this.item
         is SizedFireball -> this.displayItem
         is AbstractArrow -> this.itemStack
         is Firework -> this.item
-        else -> persistentDataContainer.get(ProjectileRebarItemHandler.sourceItemKey, RebarSerializers.ITEM_STACK)
+        else -> persistentDataContainer.get(ProjectileRebarItemHandler.sourceItemKey)
     }
-}
-
-fun Entity.getWeaponItem(): ItemStack? {
-    return NmsAccessor.instance.getWeaponItem(this)
 }
 
 @JvmName("colorToTextColor")
@@ -755,17 +801,13 @@ fun ItemStack.overriddenDataTypes(): List<DataComponentType> {
     return NmsAccessor.instance.getOverriddenTypes(this)
 }
 
-fun ItemStack.overriddenComponents(exact: Boolean): Map<DataComponentType, Any?>
-    = NmsAccessor.instance.overriddenComponents(this, exact)
+fun ItemStack.overriddenComponents(exact: Boolean): Map<DataComponentType, Any?> = NmsAccessor.instance.overriddenComponents(this, exact)
 
-fun ItemStack.matchesComponents(components: Map<DataComponentType, Any?>)
-    = NmsAccessor.instance.componentsMatch(this, components)
+fun ItemStack.matchesComponents(components: Map<DataComponentType, Any?>) = NmsAccessor.instance.componentsMatch(this, components)
 
-fun ItemStack.componentsEqual(components: Map<DataComponentType, Any?>)
-    = NmsAccessor.instance.componentsEqual(this, components)
+fun ItemStack.componentsEqual(components: Map<DataComponentType, Any?>) = NmsAccessor.instance.componentsEqual(this, components)
 
-fun ItemStack.hasDefaultComponents(components: Set<DataComponentType>)
-    = NmsAccessor.instance.hasDefaultComponents(this, components)
+fun ItemStack.hasDefaultComponents(components: Set<DataComponentType>) = NmsAccessor.instance.hasDefaultComponents(this, components)
 
 val ItemStack.isDefaultComponents: Boolean
     get() = NmsAccessor.instance.isDefaultComponents(this)
@@ -906,21 +948,107 @@ fun VirtualInventory.unsafeSubtract(slot: Int, amount: Int) {
 }
 
 @JvmOverloads
-fun Block.editBlockData(editor: Consumer<BlockData>, applyPhysics: Boolean = true) {
-    editBlockData(BlockData::class.java, editor, applyPhysics)
-}
+fun Block.editBlockData(editor: Consumer<BlockData>, applyPhysics: Boolean = true) = editBlockDataAs(BlockData::class.java, editor, applyPhysics)
 
 @JvmOverloads
-fun <D: BlockData> Block.editBlockData(dataType: Class<D>, editor: Consumer<D>, applyPhysics: Boolean = true) {
-    val blockData = this.blockData
-    editor.accept(dataType.cast(blockData))
+fun <D : BlockData> Block.editBlockDataAs(dataType: Class<D>, editor: Consumer<D>, applyPhysics: Boolean = true) {
+    val blockData = getBlockData(dataType)
+    editor.accept(blockData)
     setBlockData(blockData, applyPhysics)
+}
+
+@JvmSynthetic
+inline fun <reified D : BlockData> Block.editBlockDataAs(editor: Consumer<D>, applyPhysics: Boolean = true) =
+    editBlockDataAs(D::class.java, editor, applyPhysics)
+
+fun <D : BlockData> Block.getBlockData(dataType: Class<D>): D {
+    val blockData = this.blockData
+    Preconditions.checkState(dataType.isInstance(blockData))
+    return dataType.cast(this.blockData)
 }
 
 fun ItemStack.isBroken(): Boolean {
     val maxDamage = getData(DataComponentTypes.MAX_DAMAGE) ?: return false
     val damage = getData(DataComponentTypes.DAMAGE) ?: return false
-    return damage >= maxDamage && !hasData(DataComponentTypes.UNBREAKABLE);
+    return !hasData(DataComponentTypes.UNBREAKABLE) && damage >= maxDamage
+}
+
+/**
+ * This is used commonly when you are manipulating an [ItemStack] before it has been damaged, but when you know it
+ * will be damaged,and you want to check if it will break after the damage is applied.
+ *
+ * @return if this [ItemStack] has only 1 durability left.
+ */
+fun ItemStack.hasOneDurabilityLeft(): Boolean {
+    val maxDamage = getData(DataComponentTypes.MAX_DAMAGE) ?: return false
+    val damage = getData(DataComponentTypes.DAMAGE) ?: return false
+    return !hasData(DataComponentTypes.UNBREAKABLE) && damage == maxDamage - 1
+}
+
+fun Player.addToInventoryOrDrop(vararg items: ItemStack) {
+    for (item in inventory.addItem(*items).values) {
+        location.world.dropItemNaturally(location, item)
+    }
 }
 
 const val FLUID_EPSILON = 1.0e-6
+
+fun Component.removeStyle(): Component = this.style(Style.empty()).children(this.children().map(Component::removeStyle))
+
+/**
+ * Consumes the item in the inventory and handles all the constant remainder operations.
+ *
+ * @see subtract
+ */
+@JvmName("consumeItem")
+@JvmOverloads
+fun xyz.xenondevs.invui.inventory.Inventory.consume(slot: Int, amount: Int = 1, replaceUseRemainder: Boolean = true) {
+    val item = getItem(slot) ?: return
+    setItem(null, slot, item.subtract(amount, replaceUseRemainder))
+}
+
+/**
+ * Consumes the item in the display and handles all the constant remainder operations.
+ *
+ * @see subtract
+ */
+@JvmName("consumeItem")
+@JvmOverloads
+fun ItemDisplay.consumeItem(amount: Int = 1, replaceUseRemainder: Boolean = true) {
+    setItemStack(itemStack.subtract(amount, replaceUseRemainder))
+}
+
+/**
+ * Handles all the constant remainder operations.
+ *
+ * When replaceUseRemainder is set to true (and by default it is true) and successfully
+ * found its remainder, this function ignores the amount argument and replace the
+ * remainder directly at the slot.
+ *
+ * When replaceUseRemainder is set to false, it simply subtracts the amount at the item
+ * argument.
+ */
+@JvmName("subtractItem")
+@JvmOverloads
+fun ItemStack.subtract(amount: Int = 1, replaceUseRemainder: Boolean = true) : ItemStack {
+    if (replaceUseRemainder && !RebarItem.isRebarItem(this)) {
+        // Some items like mushroom stew contain a use_remainder component
+        val ur = getData(DataComponentTypes.USE_REMAINDER)
+        if (ur != null) {
+            return ur.transformInto()
+        }
+
+        // But some items like lava bucket doesn't contain this component
+        val tp = type.asItemType()
+        if (tp != null) {
+            val cri = tp.craftingRemainingItem
+            if (cri != null) {
+                return cri.createItemStack()
+            }
+        }
+    }
+
+    return subtract(amount)
+}
+
+fun Block.hasNeighborRedstoneSignal() = NmsAccessor.instance.hasNeighborRedstoneSignal(world, x, y, z)

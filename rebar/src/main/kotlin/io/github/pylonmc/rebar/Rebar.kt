@@ -12,11 +12,15 @@ import io.github.pylonmc.rebar.command.ROOT_COMMAND
 import io.github.pylonmc.rebar.command.ROOT_COMMAND_RE_ALIAS
 import io.github.pylonmc.rebar.config.ConfigSection
 import io.github.pylonmc.rebar.config.RebarConfig
+import io.github.pylonmc.rebar.config.adapter.ConfigAdapter
 import io.github.pylonmc.rebar.content.cargo.CargoDuct
 import io.github.pylonmc.rebar.content.debug.DebugWaxedWeatheredCutCopperStairs
 import io.github.pylonmc.rebar.content.fluid.*
 import io.github.pylonmc.rebar.content.guide.RebarGuide
 import io.github.pylonmc.rebar.culling.BlockCullingEngine
+import io.github.pylonmc.rebar.electricity.WireConnectionService
+import io.github.pylonmc.rebar.electricity.WireEntity
+import io.github.pylonmc.rebar.electricity.nodes.ElectricPortEntity
 import io.github.pylonmc.rebar.entity.ConfettiCreeperListener
 import io.github.pylonmc.rebar.entity.EntityListener
 import io.github.pylonmc.rebar.entity.EntityStorage
@@ -28,33 +32,34 @@ import io.github.pylonmc.rebar.guide.pages.base.PagedGuidePage
 import io.github.pylonmc.rebar.guide.pages.base.TabbedGuidePage
 import io.github.pylonmc.rebar.i18n.CreativeActionTranslationHandler
 import io.github.pylonmc.rebar.i18n.RebarTranslator
+import io.github.pylonmc.rebar.integration.WailaPlaceholders
 import io.github.pylonmc.rebar.item.RebarInventoryTicker
 import io.github.pylonmc.rebar.item.RebarItem
 import io.github.pylonmc.rebar.item.RebarItemListener
+import io.github.pylonmc.rebar.item.interfaces.*
 import io.github.pylonmc.rebar.item.research.Research
 import io.github.pylonmc.rebar.logistics.CargoRoutes
 import io.github.pylonmc.rebar.metrics.RebarMetrics
 import io.github.pylonmc.rebar.recipe.ConfigurableRecipeType
+import io.github.pylonmc.rebar.recipe.RecipeType
 import io.github.pylonmc.rebar.recipe.logic.RebarRecipeListener
 import io.github.pylonmc.rebar.recipe.logic.RecipeCompletion
-import io.github.pylonmc.rebar.recipe.RecipeType
 import io.github.pylonmc.rebar.registry.RebarRegistry
+import io.github.pylonmc.rebar.registry.tag.AppendableTag
+import io.github.pylonmc.rebar.registry.tag.RebarBlockTag
+import io.github.pylonmc.rebar.registry.tag.RebarFluidTag
+import io.github.pylonmc.rebar.registry.tag.RebarItemTag
 import io.github.pylonmc.rebar.util.delayTicks
-import io.github.pylonmc.rebar.item.interfaces.*
-import io.github.pylonmc.rebar.nms.NmsAccessor
 import io.github.pylonmc.rebar.util.mergeResource
 import io.github.pylonmc.rebar.waila.Waila
-import io.github.pylonmc.rebar.integration.WailaPlaceholders
+import io.github.pylonmc.rebar.world.WorldStorage
 import io.papermc.paper.ServerBuildInfo
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import org.bukkit.Bukkit
-import org.bukkit.Material
-import org.bukkit.NamespacedKey
-import org.bukkit.configuration.file.YamlConfiguration
+import org.bukkit.*
 import org.bukkit.entity.BlockDisplay
 import org.bukkit.entity.FallingBlock
 import org.bukkit.entity.Interaction
@@ -72,6 +77,9 @@ import kotlin.io.path.*
  * The one and only Rebar plugin!
  */
 object Rebar : JavaPlugin(), RebarAddon {
+
+    var loading: Boolean = true
+        private set
 
     /**
      * Ticks once per tick
@@ -92,7 +100,11 @@ object Rebar : JavaPlugin(), RebarAddon {
 
         val expectedVersion = pluginMeta.apiVersion
         val actualVersion = ServerBuildInfo.buildInfo().minecraftVersionId()
-        if (actualVersion != expectedVersion) {
+
+        val expectedVersionParts = (expectedVersion ?: "").split(".").mapNotNull { it.toIntOrNull() }.dropLastWhile { it == 0 }
+        val actualVersionParts = actualVersion.split(".").mapNotNull { it.toIntOrNull() }.dropLastWhile { it == 0 }
+
+        if (expectedVersionParts != actualVersionParts) {
             logger.severe("!!!!!!!!!!!!!!!!!!!! WARNING !!!!!!!!!!!!!!!!!!!!")
             logger.severe("You are running Rebar on Minecraft version $actualVersion")
             logger.severe("This build of Rebar expects Minecraft version $expectedVersion")
@@ -120,6 +132,7 @@ object Rebar : JavaPlugin(), RebarAddon {
         pm.registerEvents(RebarTranslator, this)
         pm.registerEvents(RebarAddon, this)
 
+        @Suppress("UnusedExpression")
         RebarMetrics // initialize metrics by referencing it
 
         // Anything that listens for addon registration must be above this line
@@ -131,6 +144,7 @@ object Rebar : JavaPlugin(), RebarAddon {
         pm.registerEvents(EntityStorage, this)
         pm.registerEvents(BlockStorage, this)
         pm.registerEvents(MultiblockCache, this)
+        pm.registerEvents(WorldStorage, this)
 
         pm.registerEvents(RebarItemListener, this)
         pm.registerEvents(RebarRecipeListener, this)
@@ -138,23 +152,25 @@ object Rebar : JavaPlugin(), RebarAddon {
         pm.registerEvents(CreativeActionTranslationHandler, this)
         pm.registerEvents(Research, this)
 
-        EntityListener.register(this, pm)
-        BlockListener.register(this, pm)
+        EntityListener.register(this)
+        BlockListener.register(this)
 
         pm.registerEvents(RebarGuide, this)
         pm.registerEvents(PagedGuidePage, this)
         pm.registerEvents(TabbedGuidePage, this)
 
         pm.registerEvents(FluidPipePlacementService, this)
+        pm.registerEvents(WireConnectionService, this)
 
         pm.registerEvents(CargoRoutes, this)
         pm.registerEvents(CargoDuct, this)
 
-        ConfettiCreeperListener.register(this, pm)
+        ConfettiCreeperListener.register(this)
 
         // Rebar Blocks
         pm.registerEvents(CargoRebarBlock, this)
         pm.registerEvents(DirectionalRebarBlock, this)
+        pm.registerEvents(ElectricRebarBlock, this)
         pm.registerEvents(EntityHolderRebarBlock, this)
         pm.registerEvents(FluidBufferRebarBlock, this)
         pm.registerEvents(FluidTankRebarBlock, this)
@@ -167,103 +183,105 @@ object Rebar : JavaPlugin(), RebarAddon {
         pm.registerEvents(TickingRebarBlock, this)
         pm.registerEvents(VirtualInventoryRebarBlock, this)
         pm.registerEvents(FallingRebarBlockHandler, this)
-        BeaconRebarBlockHandler.register(this, pm)
-        BedRebarBlockHandler.register(this, pm)
-        BellRebarBlockHandler.register(this, pm)
-        BrewingStandRebarBlockHandler.register(this, pm)
-        CampfireRebarBlockHandler.register(this, pm)
-        CargoRebarBlockHandler.register(this, pm)
-        CauldronRebarBlockHandler.register(this, pm)
-        ComposterRebarBlockHandler.register(this, pm)
-        CopperRebarBlockHandler.register(this, pm)
-        CrafterRebarBlockHandler.register(this, pm)
-        DispenserRebarBlockHandler.register(this, pm)
-        EnchantingTableRebarBlockHandler.register(this, pm)
-        EntityChangeRebarBlockHandler.register(this, pm)
-        FireRebarBlockHandler.register(this, pm)
-        FlowerPotRebarBlockHandler.register(this, pm)
-        FurnaceRebarBlockHandler.register(this, pm)
-        GrowRebarBlockHandler.register(this, pm)
-        HopperRebarBlockHandler.register(this, pm)
-        InteractRebarBlockHandler.register(this, pm)
-        JobRebarBlockHandler.register(this, pm)
-        JumpRebarBlockHandler.register(this, pm)
-        LeafRebarBlockHandler.register(this, pm)
-        LecternRebarBlockHandler.register(this, pm)
-        LootDispenserRebarBlockHandler.register(this, pm)
-        NoteRebarBlockHandler.register(this, pm)
-        PistonRebarBlockHandler.register(this, pm)
-        RedstoneRebarBlockHandler.register(this, pm)
-        ShearRebarBlockHandler.register(this, pm)
-        SignRebarBlockHandler.register(this, pm)
-        SneakRebarBlockHandler.register(this, pm)
-        SpongeRebarBlockHandler.register(this, pm)
-        StructureGrowRebarBlockHandler.register(this, pm)
-        TargetRebarBlockHandler.register(this, pm)
-        TNTRebarBlockHandler.register(this, pm)
-        UnloadRebarBlockHandler.register(this, pm)
-        VanillaInventoryRebarBlockHandler.register(this, pm)
-        VaultRebarBlockHandler.register(this, pm)
+        BeaconRebarBlockHandler.register(this)
+        BedRebarBlockHandler.register(this)
+        BellRebarBlockHandler.register(this)
+        BrewingStandRebarBlockHandler.register(this)
+        CampfireRebarBlockHandler.register(this)
+        CargoRebarBlockHandler.register(this)
+        CauldronRebarBlockHandler.register(this)
+        ComposterRebarBlockHandler.register(this)
+        CopperRebarBlockHandler.register(this)
+        CrafterRebarBlockHandler.register(this)
+        DispenserRebarBlockHandler.register(this)
+        EnchantingTableRebarBlockHandler.register(this)
+        EntityChangeRebarBlockHandler.register(this)
+        EntityConstructRebarBlockHandler.register(this)
+        FireRebarBlockHandler.register(this)
+        FlowerPotRebarBlockHandler.register(this)
+        FurnaceRebarBlockHandler.register(this)
+        GrowRebarBlockHandler.register(this)
+        HopperRebarBlockHandler.register(this)
+        InteractRebarBlockHandler.register(this)
+        JobRebarBlockHandler.register(this)
+        JumpRebarBlockHandler.register(this)
+        LeafRebarBlockHandler.register(this)
+        LecternRebarBlockHandler.register(this)
+        LootDispenserRebarBlockHandler.register(this)
+        NoteRebarBlockHandler.register(this)
+        PistonRebarBlockHandler.register(this)
+        RedstoneRebarBlockHandler.register(this)
+        ShearRebarBlockHandler.register(this)
+        SignRebarBlockHandler.register(this)
+        SneakRebarBlockHandler.register(this)
+        SpongeRebarBlockHandler.register(this)
+        StructureGrowRebarBlockHandler.register(this)
+        TargetRebarBlockHandler.register(this)
+        TNTRebarBlockHandler.register(this)
+        UnloadRebarBlockHandler.register(this)
+        VanillaInventoryRebarBlockHandler.register(this)
+        VaultRebarBlockHandler.register(this)
 
         // Rebar Items
-        AnvilUseRebarItemHandler.register(this, pm)
-        ArrowRebarItemHandler.register(this, pm)
-        BlockBreakRebarItemHandler.register(this, pm)
-        BlockInteractRebarItemHandler.register(this, pm)
-        BottleRebarItemHandler.register(this, pm)
-        BowRebarItemHandler.register(this, pm)
-        BrewingStandFuelRebarItemHandler.register(this, pm)
-        BucketRebarItemHandler.register(this, pm)
-        ConsumeRebarItemHandler.register(this, pm)
-        DispenseRebarItemHandler.register(this, pm)
-        DropRebarItemHandler.register(this, pm)
-        DurabilityRebarItemHandler.register(this, pm)
-        EntityAttackRebarItemHandler.register(this, pm)
-        EntityInteractRebarItemHandler.register(this, pm)
-        FurnaceBurnRebarItemHandler.register(this, pm)
-        InteractRebarItemHandler.register(this, pm)
-        JoinRebarItemHandler.register(this, pm)
-        LingeringPotionRebarItemHandler.register(this, pm)
-        PickupRebarItemHandler.register(this, pm)
-        ProjectileRebarItemHandler.register(this, pm)
-        SplashPotionRebarItemHandler.register(this, pm)
+        AnvilUseRebarItemHandler.register(this)
+        ArrowRebarItemHandler.register(this)
+        BlockBreakRebarItemHandler.register(this)
+        BlockInteractRebarItemHandler.register(this)
+        BottleRebarItemHandler.register(this)
+        BowRebarItemHandler.register(this)
+        BrewingStandFuelRebarItemHandler.register(this)
+        BucketRebarItemHandler.register(this)
+        ConsumeRebarItemHandler.register(this)
+        DispenseRebarItemHandler.register(this)
+        DropRebarItemHandler.register(this)
+        DurabilityRebarItemHandler.register(this)
+        EntityAttackRebarItemHandler.register(this)
+        EntityInteractRebarItemHandler.register(this)
+        FurnaceBurnRebarItemHandler.register(this)
+        InteractRebarItemHandler.register(this)
+        JoinRebarItemHandler.register(this)
+        LingeringPotionRebarItemHandler.register(this)
+        PickupRebarItemHandler.register(this)
+        ProjectileRebarItemHandler.register(this)
+        SplashPotionRebarItemHandler.register(this)
 
         // Rebar Entities
         pm.registerEvents(TickingRebarEntity, this)
-        BatRebarEntityHandler.register(this, pm)
-        BreakDoorRebarEntityHandler.register(this, pm)
-        BreedRebarEntityHandler.register(this, pm)
-        CombustRebarEntityHandler.register(this, pm)
-        CreeperRebarEntityHandler.register(this, pm)
-        DamageRebarEntityHandler.register(this, pm)
-        DeathRebarEntityHandler.register(this, pm)
-        DragonFireballRebarEntityHandler.register(this, pm)
-        DyeRebarEntityHandler.register(this, pm)
-        EnderDragonRebarEntityHandler.register(this, pm)
-        EndermanRebarEntityHandler.register(this, pm)
-        ExperienceOrbRebarEntityHandler.register(this, pm)
-        ExplosiveRebarEntityHandler.register(this, pm)
-        FireworkRebarEntityHandler.register(this, pm)
-        InteractRebarEntityHandler.register(this, pm)
-        ItemRebarEntityHandler.register(this, pm)
-        LeashRebarEntityHandler.register(this, pm)
-        MountRebarEntityHandler.register(this, pm)
-        MoveRebarEntityHandler.register(this, pm)
-        PassengerRebarEntityHandler.register(this, pm)
-        PathfindRebarEntityHandler.register(this, pm)
-        PiglinRebarEntityHandler.register(this, pm)
-        ProjectileRebarEntityHandler.register(this, pm)
-        RemoveRebarEntityHandler.register(this, pm)
-        ResurrectRebarEntityHandler.register(this, pm)
-        SlimeRebarEntityHandler.register(this, pm)
-        SpellcasterRebarEntityHandler.register(this, pm)
-        TameRebarEntityHandler.register(this, pm)
-        TargetEntityRebarEntityHandler.register(this, pm)
-        TurtleRebarEntityHandler.register(this, pm)
-        UnloadRebarEntityHandler.register(this, pm)
-        VillagerRebarEntityHandler.register(this, pm)
-        WitchRebarEntityHandler.register(this, pm)
-        ZombifiedPiglinRebarEntityHandler.register(this, pm)
+        pm.registerEvents(InteractableRebarItemDisplay, this)
+        BatRebarEntityHandler.register(this)
+        BreakDoorRebarEntityHandler.register(this)
+        BreedRebarEntityHandler.register(this)
+        CombustRebarEntityHandler.register(this)
+        CreeperRebarEntityHandler.register(this)
+        DamageRebarEntityHandler.register(this)
+        DeathRebarEntityHandler.register(this)
+        DragonFireballRebarEntityHandler.register(this)
+        DyeRebarEntityHandler.register(this)
+        EnderDragonRebarEntityHandler.register(this)
+        EndermanRebarEntityHandler.register(this)
+        ExperienceOrbRebarEntityHandler.register(this)
+        ExplosiveRebarEntityHandler.register(this)
+        FireworkRebarEntityHandler.register(this)
+        InteractRebarEntityHandler.register(this)
+        ItemRebarEntityHandler.register(this)
+        LeashRebarEntityHandler.register(this)
+        MountRebarEntityHandler.register(this)
+        MoveRebarEntityHandler.register(this)
+        PassengerRebarEntityHandler.register(this)
+        PathfindRebarEntityHandler.register(this)
+        PiglinRebarEntityHandler.register(this)
+        ProjectileRebarEntityHandler.register(this)
+        RemoveRebarEntityHandler.register(this)
+        ResurrectRebarEntityHandler.register(this)
+        SlimeRebarEntityHandler.register(this)
+        SpellcasterRebarEntityHandler.register(this)
+        TameRebarEntityHandler.register(this)
+        TargetEntityRebarEntityHandler.register(this)
+        TurtleRebarEntityHandler.register(this)
+        UnloadRebarEntityHandler.register(this)
+        VillagerRebarEntityHandler.register(this)
+        WitchRebarEntityHandler.register(this)
+        ZombifiedPiglinRebarEntityHandler.register(this)
 
         Bukkit.getScheduler().runTaskTimer(this, RebarInventoryTicker(), 0, RebarConfig.INVENTORY_TICKER_BASE_RATE)
 
@@ -318,21 +336,34 @@ object Rebar : JavaPlugin(), RebarAddon {
         RebarEntity.register<ItemDisplay, FluidIntersectionDisplay>(FluidIntersectionDisplay.KEY)
         RebarEntity.register<ItemDisplay, FluidPipeDisplay>(FluidPipeDisplay.KEY)
 
+        RebarBlock.register<FluidSectionMarker>(Material.STRUCTURE_VOID, FluidSectionMarker.KEY)
+        RebarBlock.register<FluidIntersectionMarker>(Material.STRUCTURE_VOID, FluidIntersectionMarker.KEY)
+
         RebarEntity.register<FallingBlock, FallingRebarBlockHandler.RebarFallingBlockEntity>(FallingRebarBlockHandler.KEY)
 
-        RebarBlock.register<FluidSectionMarker>(FluidSectionMarker.KEY, Material.STRUCTURE_VOID)
-        RebarBlock.register<FluidIntersectionMarker>(FluidIntersectionMarker.KEY, Material.STRUCTURE_VOID)
+        RebarEntity.register<ItemDisplay, ElectricPortEntity>(ElectricPortEntity.KEY)
+        RebarEntity.register<ItemDisplay, WireEntity>(WireEntity.KEY)
 
         RecipeType.addVanillaRecipes()
 
         scope.launch(mainThreadDispatcher) {
             delayTicks(1)
+            validateItems()
+            loadTags()
             loadRecipes()
             loadResearches()
+            loading = false
         }
 
         val end = System.currentTimeMillis()
         logger.info("Loaded in ${(end - start) / 1000.0}s")
+    }
+
+    private fun validateItems() {
+        for (itemSchema in RebarRegistry.ITEMS) {
+            // pre-merge configs and check for constructor errors
+            itemSchema.createNewRebarItem()
+        }
     }
 
     private fun loadRecipes() {
@@ -361,7 +392,7 @@ object Rebar : JavaPlugin(), RebarAddon {
             }
         }
 
-        NmsAccessor.processRecipeQueue()
+        RecipeType.processRecipeQueue()
         val end = System.currentTimeMillis()
         logger.info("Loaded recipes in ${(end - start) / 1000.0}s")
         RebarConfigurableRecipesLoadedEvent().callEvent()
@@ -396,12 +427,50 @@ object Rebar : JavaPlugin(), RebarAddon {
         logger.info("Loaded researches in ${(end - start) / 1000.0}s")
     }
 
+    private inline fun <T : Keyed> loadTag(registry: RebarRegistry<Tag<T>>, config: ConfigSection, tagCons: (NamespacedKey, Set<T>) -> AppendableTag<T>) {
+        for (key in config.keys) {
+            val nsKey = ConfigAdapter.NAMESPACED_KEY.convert(key)
+            if (nsKey.namespace == "minecraft") {
+                throw IllegalArgumentException("Cannot create a tag in the Minecraft namespace")
+            }
+            val tag = if (nsKey in registry) {
+                val tag = registry.getOrThrow(nsKey)
+                if (tag !is AppendableTag<*>) {
+                    throw IllegalArgumentException("Cannot append to a ${tag::class.qualifiedName} as it is not an AppendableTag")
+                }
+                tag
+            } else {
+                tagCons(nsKey, emptySet()).also { registry.register(it) }
+            }
+
+            val list = config.getOrThrow(key, ConfigAdapter.SET.from(ConfigAdapter.NAMESPACED_KEY))
+            for (item in list) {
+                tag.add(item)
+            }
+        }
+    }
+
+    private fun loadTags() {
+        logger.info("Loading tags...")
+        val start = System.currentTimeMillis()
+
+        for (addon in RebarRegistry.ADDONS) {
+            ConfigSection.fromResource(addon.javaPlugin, "tags/item.yml")?.let { loadTag(RebarRegistry.ITEM_TAGS, it, ::RebarItemTag) }
+            ConfigSection.fromResource(addon.javaPlugin, "tags/block.yml")?.let { loadTag(RebarRegistry.BLOCK_TAGS, it, ::RebarBlockTag) }
+            ConfigSection.fromResource(addon.javaPlugin, "tags/fluid.yml")?.let { loadTag(RebarRegistry.FLUID_TAGS, it, ::RebarFluidTag) }
+        }
+
+        val end = System.currentTimeMillis()
+        logger.info("Loaded tags in ${(end - start) / 1000.0}s")
+    }
+
     @JvmSynthetic
     internal fun preDisable() {
         // Anything that requires listeners to still be registered should be done here
         FluidPipePlacementService.cleanup()
         BlockStorage.cleanupEverything()
         EntityStorage.cleanupEverything()
+        WorldStorage.saveAll()
     }
 
     override fun onDisable() {

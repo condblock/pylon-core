@@ -3,11 +3,11 @@ package io.github.pylonmc.rebar.block
 import io.github.pylonmc.rebar.Rebar
 import io.github.pylonmc.rebar.block.RebarBlock.Companion.rebarBlockTextureEntityKey
 import io.github.pylonmc.rebar.block.RebarBlock.Companion.register
+import io.github.pylonmc.rebar.block.context.BlockBreakContext
+import io.github.pylonmc.rebar.block.context.BlockCreateContext
 import io.github.pylonmc.rebar.block.interfaces.DirectionalRebarBlock
 import io.github.pylonmc.rebar.block.interfaces.EntityHolderRebarBlock
 import io.github.pylonmc.rebar.block.interfaces.GuiRebarBlock
-import io.github.pylonmc.rebar.block.context.BlockBreakContext
-import io.github.pylonmc.rebar.block.context.BlockCreateContext
 import io.github.pylonmc.rebar.config.ConfigSection
 import io.github.pylonmc.rebar.config.RebarConfig
 import io.github.pylonmc.rebar.config.adapter.ConfigAdapter
@@ -15,12 +15,14 @@ import io.github.pylonmc.rebar.content.debug.DebugWaxedWeatheredCutCopperStairs
 import io.github.pylonmc.rebar.datatypes.RebarSerializers
 import io.github.pylonmc.rebar.entity.packet.BlockTextureEntity
 import io.github.pylonmc.rebar.event.RebarBlockDeserializeEvent
+import io.github.pylonmc.rebar.event.RebarBlockInitializeEvent
 import io.github.pylonmc.rebar.event.RebarBlockSerializeEvent
 import io.github.pylonmc.rebar.item.builder.ItemStackBuilder
 import io.github.pylonmc.rebar.nms.NmsAccessor
 import io.github.pylonmc.rebar.registry.RebarRegistry
 import io.github.pylonmc.rebar.util.IMMEDIATE_FACES
-import io.github.pylonmc.rebar.util.editBlockData
+import io.github.pylonmc.rebar.util.editBlockDataAs
+import io.github.pylonmc.rebar.util.getBlockData
 import io.github.pylonmc.rebar.util.isChunkLoaded
 import io.github.pylonmc.rebar.util.position.BlockPosition
 import io.github.pylonmc.rebar.util.position.position
@@ -29,7 +31,10 @@ import io.github.pylonmc.rebar.waila.WailaDisplay
 import io.github.pylonmc.rebar.waila.WailaSupplier
 import io.papermc.paper.datacomponent.DataComponentTypes
 import net.kyori.adventure.key.Key
-import org.bukkit.*
+import org.bukkit.Keyed
+import org.bukkit.Material
+import org.bukkit.NamespacedKey
+import org.bukkit.World
 import org.bukkit.block.Block
 import org.bukkit.block.data.BlockData
 import org.bukkit.entity.ItemDisplay
@@ -38,6 +43,7 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataAdapterContext
 import org.bukkit.persistence.PersistentDataContainer
 import java.util.function.Consumer
+import org.jetbrains.annotations.MustBeInvokedByOverriders
 
 /**
  * Represents a Rebar block in the world.
@@ -95,7 +101,7 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
         }
     }
 
-    val defaultItem = RebarRegistry.ITEMS[schema.key]
+    val defaultItem = schema.defaultItem
 
     val isChunkLoaded: Boolean
         get() = block.isChunkLoaded
@@ -142,14 +148,23 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
      */
     open fun postInitialise() {}
 
-    @JvmOverloads
-    fun editBlockData(editor: Consumer<BlockData>, applyPhysics: Boolean = true) {
-        block.editBlockData(editor, applyPhysics)
-    }
+    fun getBlockData() = getBlockDataAs(BlockData::class.java)
+
+    fun <D : BlockData> getBlockDataAs(dataType: Class<D>) = block.getBlockData(dataType)
+
+    @JvmSynthetic
+    inline fun <reified D : BlockData> getBlockDataAs() = block.getBlockData(D::class.java)
 
     @JvmOverloads
-    fun <D : BlockData> editBlockData(dataType: Class<D>, editor: Consumer<D>, applyPhysics: Boolean = true) {
-        block.editBlockData(dataType, editor, applyPhysics)
+    fun editBlockData(editor: Consumer<BlockData>, applyPhysics: Boolean = true) = editBlockDataAs(BlockData::class.java, editor, applyPhysics)
+
+    @JvmOverloads
+    fun <D : BlockData> editBlockDataAs(dataType: Class<D>, editor: Consumer<D>, applyPhysics: Boolean = true) {
+        block.editBlockDataAs(dataType, editor, applyPhysics)
+    }
+
+    inline fun <reified D : BlockData> editBlockDataAs(editor: Consumer<D>, applyPhysics: Boolean = true) {
+        block.editBlockDataAs(editor, applyPhysics)
     }
 
     /**
@@ -192,6 +207,7 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
      * instead of returning a new map entirely, to ensure that any properties provided by superclasses
      * are preserved. (e.g. [DirectionalRebarBlock])
      */
+    @MustBeInvokedByOverriders
     open fun getBlockTextureProperties(): MutableMap<String, Pair<String, Int>> {
         val properties = mutableMapOf<String, Pair<String, Int>>()
         if (this is DirectionalRebarBlock) {
@@ -222,7 +238,7 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
      */
     open fun getBlockTextureItem(): ItemStack {
         val builder = if (defaultItem != null) {
-            ItemStackBuilder.of(defaultItem.getItemStack())
+            ItemStackBuilder.of(defaultItem.createNewItemStack())
         } else {
             ItemStackBuilder.of(schema.material)
                 .addCustomModelDataString(key.toString())
@@ -259,7 +275,7 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
      */
     open fun getDropItem(context: BlockBreakContext): ItemStack? {
         return if (context.normallyDrops) {
-            defaultItem?.getItemStack()
+            defaultItem?.createNewItemStack()
         } else {
             null
         }
@@ -273,7 +289,7 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
      *
      * @return the item the block should give when middle clicked, or null if none
      */
-    open fun getPickItem(player: Player) = defaultItem?.getItemStack()
+    open fun getPickItem(player: Player) = defaultItem?.createNewItemStack()
 
     /**
      * Called when debug info is requested for the block by someone
@@ -335,10 +351,10 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
         val rebarBlockTextureEntityKey = rebarKey("rebar_block_texture_entity")
 
         @JvmStatic
-        val rebarBlockKeyKey = rebarKey("rebar_block_key")
+        val rebarBlockKeyKey = rebarKey("rebar_block_key", RebarSerializers.NAMESPACED_KEY)
 
         @JvmStatic
-        val rebarBlockPositionKey = rebarKey("position")
+        val rebarBlockPositionKey = rebarKey("position", RebarSerializers.LONG)
 
         @get:JvmStatic
         val Block.rebarBlock: RebarBlock?
@@ -358,14 +374,14 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
          * of this type in the world.
          */
         @JvmStatic
-        fun register(key: NamespacedKey, material: Material, blockClass: Class<out RebarBlock>) {
+        fun register(blockClass: Class<out RebarBlock>, material: Material, key: NamespacedKey) {
             val schema = RebarBlockSchema(key, material, blockClass)
             RebarRegistry.BLOCKS.register(schema)
         }
 
         @JvmSynthetic
-        inline fun <reified T : RebarBlock> register(key: NamespacedKey, material: Material) =
-            register(key, material, T::class.java)
+        inline fun <reified T : RebarBlock> register(material: Material, key: NamespacedKey) =
+            register(T::class.java, material, key)
 
         @JvmSynthetic
         internal fun serialize(
@@ -379,8 +395,8 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
                 }
 
                 val pdc = context.newPersistentDataContainer()
-                pdc.set(rebarBlockKeyKey, RebarSerializers.NAMESPACED_KEY, block.schema.key)
-                pdc.set(rebarBlockPositionKey, RebarSerializers.LONG, block.block.position.asLong)
+                pdc.set(rebarBlockKeyKey, block.schema.key)
+                pdc.set(rebarBlockPositionKey, block.block.position.asLong)
 
                 block.write(pdc)
                 RebarBlockSerializeEvent(block.block, block, pdc, false).callEvent()
@@ -403,10 +419,9 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
             var position: BlockPosition? = null
 
             try {
-                key = pdc.get(rebarBlockKeyKey, RebarSerializers.NAMESPACED_KEY)
-                    ?: error("Block PDC does not contain ID")
+                key = pdc.get(rebarBlockKeyKey) ?: error("Block PDC does not contain ID")
 
-                position = pdc.get(rebarBlockPositionKey, RebarSerializers.LONG)?.let {
+                position = pdc.get(rebarBlockPositionKey)?.let {
                     BlockPosition(world, it)
                 } ?: error("Block PDC does not contain position")
 
@@ -425,6 +440,7 @@ open class RebarBlock private constructor(val block: Block) : WailaSupplier, Key
 
                 RebarBlockDeserializeEvent(block.block, block, pdc).callEvent()
                 block.postInitialise()
+                RebarBlockInitializeEvent(block.block, block).callEvent()
                 block.postLoad()
                 return block
             } catch (t: Throwable) {

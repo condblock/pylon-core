@@ -9,16 +9,17 @@ import io.github.pylonmc.rebar.util.rebarKey
 import org.bukkit.Keyed
 import org.bukkit.block.BlockFace
 import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.jetbrains.annotations.ApiStatus
-import java.util.IdentityHashMap
+import java.util.*
 
 /**
  * Represents a block that has a specific facing direction.
  *
  * You should set [DirectionalRebarBlock.facing] in your place constructor. The face you set will be persisted over reloads.
  *
- * Internally only used for rotating [RebarBlock.blockTextureEntity]s.
+ * Internally used for the rotations of [SimpleRebarMultiblock] & [RebarBlock.blockTextureEntity].
  */
 interface DirectionalRebarBlock : Keyed {
 
@@ -28,9 +29,13 @@ interface DirectionalRebarBlock : Keyed {
             directionalBlocks[this] = value
         }
 
+    fun setFacingIfAbsent(facing: BlockFace) {
+        directionalBlocks.computeIfAbsent(this) { facing }
+    }
+
     @ApiStatus.Internal
     companion object : Listener {
-        private val directionalBlockKey = rebarKey("directional_block")
+        private val directionalBlockKey = rebarKey("directional_block", RebarSerializers.BLOCK_FACE)
 
         private val directionalBlocks = IdentityHashMap<DirectionalRebarBlock, BlockFace>()
 
@@ -38,7 +43,7 @@ interface DirectionalRebarBlock : Keyed {
         private fun onDeserialize(event: RebarBlockDeserializeEvent) {
             val block = event.rebarBlock
             if (block is DirectionalRebarBlock) {
-                event.pdc.get(directionalBlockKey, RebarSerializers.BLOCK_FACE)?.let { directionalBlocks[block] = it }
+                event.pdc.get(directionalBlockKey)?.let { directionalBlocks[block] = it }
             }
         }
 
@@ -46,11 +51,11 @@ interface DirectionalRebarBlock : Keyed {
         private fun onSerialize(event: RebarBlockSerializeEvent) {
             val block = event.rebarBlock
             if (block is DirectionalRebarBlock) {
-                event.pdc.set(directionalBlockKey, RebarSerializers.BLOCK_FACE, directionalBlocks[block] ?: return)
+                event.pdc.set(directionalBlockKey, directionalBlocks[block] ?: return)
             }
         }
 
-        @EventHandler
+        @EventHandler(priority = EventPriority.MONITOR)
         private fun onUnload(event: RebarBlockUnloadEvent) {
             val block = event.rebarBlock
             if (block is DirectionalRebarBlock) {

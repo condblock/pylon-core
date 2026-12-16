@@ -30,10 +30,14 @@ import kotlin.math.min
 class RebarItemSchema @JvmOverloads internal constructor(
     val itemClass: Class<out RebarItem>,
     private val template: ItemStack,
-    val rebarBlockKey: NamespacedKey? = null
+    rebarBlockKey: NamespacedKey? = null
 ) : Keyed, RegistryHandler {
 
-    private val key = template.persistentDataContainer.get(rebarItemKeyKey, RebarSerializers.NAMESPACED_KEY)
+    var rebarBlockKey: NamespacedKey? = rebarBlockKey
+        @JvmSynthetic
+        internal set
+
+    private val key = template.persistentDataContainer.get(rebarItemKeyKey)
         ?: throw IllegalArgumentException("Provided item stack is not a Rebar item; make sure you are using ItemStackBuilder.defaultBuilder to create the item stack")
 
     val addon = getAddon(key)
@@ -50,12 +54,12 @@ class RebarItemSchema @JvmOverloads internal constructor(
      * Return's a clone of the [template] [ItemStack]
      */
     @JvmOverloads
-    fun getItemStack(count: Int = 1): ItemStack = if (count == 1) template.asOne() else template.asQuantity(min(count, template.maxStackSize))
+    fun createNewItemStack(count: Int = 1): ItemStack = if (count == 1) template.asOne() else template.asQuantity(min(count, template.maxStackSize))
 
     /**
      * Return's a new instance of the [RebarItem] from the [itemClass] using a copy of the [template] [ItemStack]
      */
-    fun getRebarItem(): RebarItem = itemClass.cast(loadConstructor.invoke(getItemStack()))
+    fun createNewRebarItem(): RebarItem = itemClass.cast(loadConstructor.invoke(createNewItemStack()))
 
     fun <T> isType(clazz: Class<T>): Boolean {
         return clazz.isAssignableFrom(itemClass)
@@ -72,7 +76,7 @@ class RebarItemSchema @JvmOverloads internal constructor(
         if (isType(VanillaBlockItem::class.java)) return true
         else if (rebarBlockKey == null) return false
 
-        val blockSchema = RebarRegistry.BLOCKS[rebarBlockKey]
+        val blockSchema = RebarRegistry.BLOCKS[rebarBlockKey!!]
         check(blockSchema != null) { "Block $rebarBlockKey not found" }
         check(template.type == blockSchema.material) {
             "Item $key places block $rebarBlockKey and so must have the same type - but the item is of type + ${template.type} while the block is of type ${blockSchema.material}"
@@ -91,7 +95,7 @@ class RebarItemSchema @JvmOverloads internal constructor(
     fun place(context: BlockCreateContext): RebarBlock? {
         if (isType(VanillaBlockItem::class.java)) return null
         check(rebarBlockKey != null) { "Item $key does not place a block" }
-        val blockSchema = RebarRegistry.BLOCKS[rebarBlockKey]
+        val blockSchema = RebarRegistry.BLOCKS[rebarBlockKey!!]
         check(blockSchema != null) { "Block $rebarBlockKey not found" }
         return BlockStorage.setBlock(context.block.position, blockSchema, context)
     }
@@ -103,13 +107,13 @@ class RebarItemSchema @JvmOverloads internal constructor(
     override fun hashCode(): Int = key.hashCode()
 
     companion object {
-        val rebarItemKeyKey = rebarKey("rebar_item_key")
+        val rebarItemKeyKey = rebarKey("rebar_item_key", RebarSerializers.NAMESPACED_KEY)
 
         @JvmStatic
         @Contract("null -> null")
         fun fromStack(stack: ItemStack?) : RebarItemSchema? {
             if (stack == null || stack.isEmpty) return null
-            val id = stack.persistentDataContainer.get(rebarItemKeyKey, RebarSerializers.NAMESPACED_KEY)
+            val id = stack.persistentDataContainer.get(rebarItemKeyKey)
                 ?: return null
             return RebarRegistry.ITEMS[id]
         }

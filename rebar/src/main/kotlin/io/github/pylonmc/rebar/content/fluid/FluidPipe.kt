@@ -8,11 +8,12 @@ import io.github.pylonmc.rebar.fluid.FluidManager
 import io.github.pylonmc.rebar.fluid.RebarFluid
 import io.github.pylonmc.rebar.fluid.placement.FluidPipePlacementPoint
 import io.github.pylonmc.rebar.fluid.placement.FluidPipePlacementService
-import io.github.pylonmc.rebar.fluid.tags.FluidTemperature
+import io.github.pylonmc.rebar.fluid.properties.FluidTemperature
 import io.github.pylonmc.rebar.i18n.RebarArgument
 import io.github.pylonmc.rebar.item.RebarItem
 import io.github.pylonmc.rebar.item.interfaces.InteractRebarItemHandler
-import io.github.pylonmc.rebar.util.getTargetEntity
+import io.github.pylonmc.rebar.util.PlayerTarget
+import io.github.pylonmc.rebar.util.getTargetIncludingInteractableDisplays
 import io.github.pylonmc.rebar.util.gui.unit.UnitFormat
 import io.github.pylonmc.rebar.util.position.BlockPosition
 import net.kyori.adventure.text.Component
@@ -59,9 +60,9 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
      * Returns whether the pipe is capable of moving the given fluid through it.
      */
     open fun canPass(fluid: RebarFluid) = allowedTemperatures == null
-            || fluid.hasTag<FluidTemperature>() && fluid.getTag<FluidTemperature>() in allowedTemperatures
+            || fluid.hasProperty<FluidTemperature>() && fluid.getProperty<FluidTemperature>() in allowedTemperatures
 
-    @MultiHandler(priorities = [ EventPriority.LOW, EventPriority.MONITOR ])
+    @MultiHandler(priorities = [ EventPriority.HIGH, EventPriority.MONITOR ])
     override fun onInteract(event: PlayerInteractEvent, priority: EventPriority) {
         if (!event.action.isRightClick
             || event.hand != EquipmentSlot.HAND
@@ -69,7 +70,7 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
             return
         }
 
-        if (priority == EventPriority.LOW) {
+        if (priority == EventPriority.HIGH) {
             event.setUseInteractedBlock(Event.Result.DENY)
             return
         }
@@ -93,7 +94,7 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
             }
         } else {
             // Player is not yet connecting a pipe; see if they have right clicked a endpoint display, then see if we can start a connection
-            val targetEntity = getTargetEntity(player, 1.5F * FluidEndpointDisplay.distanceFromFluidPointCenterToCorner)
+            val targetEntity = (player.getTargetIncludingInteractableDisplays() as? PlayerTarget.TargetInteractableItemDisplay)?.display?.entity
             if (targetEntity != null) {
                 if (tryStartConnection(player, targetEntity)) {
                     return
@@ -115,7 +116,7 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
         if (rebarBlock is FluidIntersectionMarker) {
             if (rebarBlock.pipe == this) {
                 // This pipe matches the pipe we right clicked; start a connection
-                FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.PointDisplay(rebarBlock.fluidIntersectionDisplay), this)
+                FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.PointDisplay(rebarBlock.fluidIntersectionDisplay))
             } else {
                 // This pipe does not match the pipe we right clicked
                 player.sendActionBar(Component.translatable("rebar.message.pipe.not_of_same_type"))
@@ -126,7 +127,7 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
         if (rebarBlock is FluidSectionMarker) {
             if (rebarBlock.pipeDisplay!!.pipe == this) {
                 // This pipe matches the pipe we right clicked; start a connection
-                FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.Section(rebarBlock), this)
+                FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.Section(rebarBlock))
             } else {
                 // This pipe does not match the pipe we right clicked
                 player.sendActionBar(Component.translatable("rebar.message.pipe.not_of_same_type"))
@@ -135,7 +136,7 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
         }
 
         if (block.type.isAir()) {
-            FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.EmptyBlock(BlockPosition(block)), this)
+            FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.EmptyBlock(BlockPosition(block)))
             return true
         }
 
@@ -146,7 +147,7 @@ open class FluidPipe(stack: ItemStack) : RebarItem(stack), InteractRebarItemHand
         val hitRebarEntity = EntityStorage.get(entity)
         if (hitRebarEntity is FluidPointDisplay) {
             if (hitRebarEntity.connectedPipeDisplays.isEmpty()) {
-                FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.PointDisplay(hitRebarEntity), this)
+                FluidPipePlacementService.startConnection(player, FluidPipePlacementPoint.PointDisplay(hitRebarEntity))
                 return true
             }
         }

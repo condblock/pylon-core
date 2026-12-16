@@ -7,17 +7,13 @@ import io.github.pylonmc.rebar.config.adapter.ConfigAdapter
 import io.github.pylonmc.rebar.datatypes.RebarSerializers
 import io.github.pylonmc.rebar.event.RebarRegisterEvent
 import io.github.pylonmc.rebar.event.RebarUnregisterEvent
+import io.github.pylonmc.rebar.i18n.RebarTranslator.Companion.translate
 import io.github.pylonmc.rebar.i18n.RebarTranslator.Companion.translator
 import io.github.pylonmc.rebar.item.RebarItemSchema
 import io.github.pylonmc.rebar.item.builder.ItemStackBuilder
 import io.github.pylonmc.rebar.nms.NmsAccessor
 import io.github.pylonmc.rebar.registry.RebarRegistry
-import io.github.pylonmc.rebar.util.editData
-import io.github.pylonmc.rebar.util.mergeResource
-import io.github.pylonmc.rebar.util.persistentData
-import io.github.pylonmc.rebar.util.plainText
-import io.github.pylonmc.rebar.util.rebarKey
-import io.github.pylonmc.rebar.util.withArguments
+import io.github.pylonmc.rebar.util.*
 import io.papermc.paper.datacomponent.DataComponentTypes
 import io.papermc.paper.datacomponent.item.ItemLore
 import io.papermc.paper.datacomponent.item.ResolvableProfile
@@ -39,6 +35,7 @@ import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerLocaleChangeEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.inventory.ItemStack
+import org.jetbrains.annotations.ApiStatus
 import java.io.File
 import java.text.MessageFormat
 import java.util.*
@@ -105,6 +102,18 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
         return getRawTranslation(key, locale) != null
     }
 
+    /**
+     * Whether [key] is present in the language file matching [locale], without
+     * falling back to the addon's default language. Used by missing-translation
+     * warnings; player-facing lookups should use [canTranslate] instead.
+     */
+    @ApiStatus.Internal
+    fun canTranslateExact(key: String, locale: Locale): Boolean {
+        val parts = key.split('.', limit = 2)
+        if (parts.size < 2 || parts[0] != addonNamespace) return false
+        return findTranslations(locale).firstOrNull()?.get(parts[1], ConfigAdapter.STRING) != null
+    }
+
     override fun translate(component: TranslatableComponent, locale: Locale): Component? {
         var translation = getRawTranslation(component.key(), locale) ?: return null
         for (arg in component.arguments()) {
@@ -120,7 +129,7 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
             val renderer = componentArg.renderer()
             if (renderer !is RebarArgument) continue
             val replacer = TextReplacementConfig.builder()
-                .match("%${renderer.name}%")
+                .matchLiteral("%${renderer.name}%")
                 .replacement(GlobalTranslator.render(renderer.value.asComponent(), locale))
                 .build()
             translation = translation.replaceText(replacer)
@@ -137,42 +146,33 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
             if (parts.size < 2) return null
             val (addon, key) = parts
             if (addon != addonNamespace) return null
-            val translations = findTranslations(locale) ?: findTranslations(this.addon.defaultLanguage) ?: return null
-            val translation = translations.get(key, ConfigAdapter.STRING) ?: return null
+            val translation = (findTranslations(locale) + findTranslations(this.addon.defaultLanguage))
+                .firstNotNullOfOrNull { it.get(key, ConfigAdapter.STRING) }
+                ?: return null
             customMiniMessage.deserialize(translation)
         }
     }
 
-    private fun findTranslations(locale: Locale): ConfigSection? {
-        val languageRange = languageRanges.getOrPut(locale) {
-            val lookupList = LocaleUtils.localeLookupList(locale)
-            lookupList.reversed()
-                .mapIndexed { index, value ->
-                    Locale.LanguageRange(value.toLanguageTag(), (index + 1.0) / lookupList.size)
-                }
-                .sortedByDescending { it.weight }
+    private fun findTranslations(locale: Locale): List<ConfigSection> =
+        LocaleUtils.localeLookupList(locale).mapNotNull {
+            Locale.lookup(listOf(Locale.LanguageRange(it.toLanguageTag())), languages)
+                ?.let(translations::get)
         }
-        return Locale.lookup(languageRange, this.translations.keys)?.let(translations::get)
-    }
 
     override fun name(): Key = addon.key
     override fun translate(key: String, locale: Locale): MessageFormat? = null
 
     companion object : Listener {
-        private val languageRanges = WeakHashMap<Locale, List<Locale.LanguageRange>>()
-
         private val translators = mutableMapOf<NamespacedKey, RebarTranslator>()
 
-        private val originalNameKey = rebarKey("translation_original_name")
-        private val originalLoreKey = rebarKey("translation_original_lore")
-        private val originalTypeKey = rebarKey("translation_original_type")
+        private val originalNameKey = rebarKey("translation_original_name", RebarSerializers.COMPONENT)
+        private val originalLoreKey = rebarKey("translation_original_lore", RebarSerializers.LIST.listTypeFrom(RebarSerializers.COMPONENT))
+        private val originalTypeKey = rebarKey("translation_original_type", RebarSerializers.MATERIAL)
 
-        private val loreType = RebarSerializers.LIST.listTypeFrom(RebarSerializers.COMPONENT)
-
-        private val storyTextKey = rebarKey("story_text")
+        private val storyTextKey = rebarKey("story_text", RebarSerializers.BOOLEAN)
 
         @JvmStatic
-        var Player.storyText: Boolean by persistentData(storyTextKey, RebarSerializers.BOOLEAN, true)
+        var Player.storyText: Boolean by persistentData(storyTextKey, true)
 
         @JvmStatic
         @get:JvmName("getTranslatorForAddon")
@@ -186,7 +186,6 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
         @JvmStatic
         @JvmOverloads
         @JvmName("translateItem")
-        @Suppress("UnstableApiUsage")
         fun ItemStack.translate(player: Player, arguments: List<RebarArgument> = emptyList()) {
             fun isRebarOrAddon(component: Component): Boolean {
                 if (component is TranslatableComponent) {
@@ -204,14 +203,9 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
             editData(DataComponentTypes.ITEM_NAME) {
                 if (!isRebarOrAddon(it)) return@editData it
 
-                editPersistentDataContainer { pdc -> pdc.set(originalNameKey, RebarSerializers.COMPONENT, it) }
+                editPersistentDataContainer { pdc -> pdc.set(originalNameKey, it) }
 
-                if (!persistentDataContainer.getOrDefault(
-                        ItemStackBuilder.disableNameHacksKey,
-                        RebarSerializers.BOOLEAN,
-                        false
-                    )
-                ) {
+                if (!persistentDataContainer.getOrDefault(ItemStackBuilder.disableNameHacksKey, false)) {
                     if (type == Material.PLAYER_HEAD) {
                         editData(DataComponentTypes.PROFILE) { profile ->
                             // Need to remove the name from the profile because it overrides item name
@@ -230,7 +224,7 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
                         if (!oldStack.isDataOverridden(DataComponentTypes.ITEM_MODEL)) {
                             editData(DataComponentTypes.ITEM_MODEL) { oldStack.type.key }
                         }
-                        editPersistentDataContainer { pdc -> pdc.set(originalTypeKey, RebarSerializers.MATERIAL, oldStack.type) }
+                        editPersistentDataContainer { pdc -> pdc.set(originalTypeKey, oldStack.type) }
                     }
                 }
 
@@ -256,7 +250,7 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
                 val rebarItemSchema = RebarItemSchema.fromStack(this)
                 if (rebarItemSchema != null && player.storyText) {
                     val storyKey = "${rebarItemSchema.key.namespace}.item.${rebarItemSchema.key.key}.story"
-                    if (translators[rebarItemSchema.addon.key]!!.canTranslate(storyKey, locale)) {
+                    if (translators[rebarItemSchema.addon.key]!!.canTranslate(storyKey, locale) && originalLore.none { it is TranslatableComponent && it.key() == storyKey }) {
                         if (originalLore.isNotEmpty()) {
                             originalLore.add(Component.empty()) // newline
                         }
@@ -281,7 +275,7 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
                     return
                 }
 
-                editPersistentDataContainer { pdc -> pdc.set(originalLoreKey, loreType, originalLore) }
+                editPersistentDataContainer { pdc -> pdc.set(originalLoreKey, originalLore) }
                 check(newLore.size <= 256) {
                     "Lore for item had too many lines ($locale) (256 lines max but had ${newLore.size}): ${newLore.map { it.plainText }}\\n"
                 }
@@ -296,9 +290,9 @@ class RebarTranslator private constructor(private val addon: RebarAddon) : Trans
         @JvmName("translateItem")
         @Suppress("UnstableApiUsage")
         fun ItemStack.untranslate() {
-            val originalName = persistentDataContainer.get(originalNameKey, RebarSerializers.COMPONENT)
-            val originalLore = persistentDataContainer.get(originalLoreKey, loreType)
-            val originalType = persistentDataContainer.get(originalTypeKey, RebarSerializers.MATERIAL)
+            val originalName = persistentDataContainer.get(originalNameKey)
+            val originalLore = persistentDataContainer.get(originalLoreKey)
+            val originalType = persistentDataContainer.get(originalTypeKey)
             if (originalName != null) {
                 setData(DataComponentTypes.ITEM_NAME, originalName)
                 editPersistentDataContainer { pdc -> pdc.remove(originalNameKey) }

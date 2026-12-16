@@ -15,12 +15,12 @@ import org.bukkit.Bukkit
 import org.bukkit.block.Block
 import org.bukkit.entity.Entity
 import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.entity.EntityRemoveEvent
 import org.bukkit.persistence.PersistentDataContainer
 import org.jetbrains.annotations.ApiStatus
-import java.util.IdentityHashMap
-import java.util.UUID
+import java.util.*
 import java.util.function.Consumer
 
 /**
@@ -37,16 +37,19 @@ interface EntityHolderRebarBlock {
     val heldEntities: MutableMap<String, UUID>
         get() = holders.getOrPut(this) { mutableMapOf() }
 
-    fun addEntity(name: String, entity: Entity) {
+    fun <T : Entity> addEntity(name: String, entity: T): T {
         heldEntities[name] = entity.uniqueId
-        entity.persistentDataContainer.set(blockKey, RebarSerializers.BLOCK_POSITION, block.position)
+        entity.persistentDataContainer.set(blockKey, block.position)
+        return entity
     }
 
-    fun addEntity(name: String, entity: RebarEntity<*>)
-        = addEntity(name, entity.entity)
+    fun <E : Entity, T : RebarEntity<E>> addEntity(name: String, entity: T): T {
+        addEntity(name, entity.entity)
+        return entity
+    }
 
     fun tryRemoveEntity(name: String) {
-        val uuid = heldEntities[name] ?: return
+        val uuid = heldEntities.remove(name) ?: return
         Bukkit.getEntity(uuid)?.remove()
     }
 
@@ -127,13 +130,13 @@ interface EntityHolderRebarBlock {
     @ApiStatus.Internal
     companion object : Listener {
         @JvmStatic
-        val entityKey = rebarKey("entity_holder_entity_uuids")
+        val entityKey = rebarKey("entity_holder_entity_uuids", RebarSerializers.MAP.mapTypeFrom(RebarSerializers.STRING, RebarSerializers.UUID))
         @JvmStatic
-        val blockKey = rebarKey("entity_holder_block")
+        val debugUUIDKey = rebarKey("uuid", RebarSerializers.UUID)
         @JvmStatic
-        val entityType = RebarSerializers.MAP.mapTypeFrom(RebarSerializers.STRING, RebarSerializers.UUID)
+        val blockKey = rebarKey("entity_holder_block", RebarSerializers.BLOCK_POSITION)
         @JvmStatic
-        val debugEntityType = RebarSerializers.MAP.mapTypeFrom(RebarSerializers.STRING, RebarSerializers.TAG_CONTAINER)
+        val debugEntityKey = rebarKey("entity_holder_entity_uuids", RebarSerializers.MAP.mapTypeFrom(RebarSerializers.STRING, RebarSerializers.TAG_CONTAINER))
 
         @JvmSynthetic
         internal val holders = IdentityHashMap<EntityHolderRebarBlock, MutableMap<String, UUID>>()
@@ -142,7 +145,7 @@ interface EntityHolderRebarBlock {
         private fun onDeserialize(event: RebarBlockDeserializeEvent) {
             val block = event.rebarBlock
             if (block !is EntityHolderRebarBlock) return
-            holders[block] = event.pdc.get(entityKey, entityType)?.toMutableMap()
+            holders[block] = event.pdc.get(entityKey)?.toMutableMap()
                 ?: error("Held entities not found for ${block.key}")
         }
 
@@ -155,24 +158,24 @@ interface EntityHolderRebarBlock {
                 holders[block]?.forEach { (name, uuid) ->
                     val entityPdc = event.pdc.adapterContext.newPersistentDataContainer()
                     val rebarEntity = EntityStorage.get(uuid)
-                    entityPdc.set(rebarKey("uuid"), RebarSerializers.UUID, uuid)
+                    entityPdc.set(debugUUIDKey, uuid)
                     rebarEntity?.writeDebugInfo(entityPdc)
                     debugMap[name] = entityPdc
                 }
-                event.pdc.set(entityKey, debugEntityType, debugMap)
+                event.pdc.set(debugEntityKey, debugMap)
             } else {
-                holders[block]?.let { event.pdc.set(entityKey, entityType, it) }
+                holders[block]?.let { event.pdc.set(entityKey, it) }
             }
         }
 
-        @EventHandler
+        @EventHandler(priority = EventPriority.MONITOR)
         private fun onUnload(event: RebarBlockUnloadEvent) {
             val block = event.rebarBlock
             if (block !is EntityHolderRebarBlock) return
             holders.remove(block)
         }
 
-        @EventHandler
+        @EventHandler(priority = EventPriority.MONITOR) // remove entities after as many break handlers before as possible have run
         private fun onBreak(event: RebarBlockBreakEvent) {
             val block = event.rebarBlock
             if (block is EntityHolderRebarBlock) {
@@ -180,7 +183,7 @@ interface EntityHolderRebarBlock {
                 block.tryRemoveAllEntities()
                 holders.remove(block)
             } else if (block is PhantomBlock) {
-                block.pdc.get(entityKey, entityType)?.values?.forEach {
+                block.pdc.get(entityKey)?.values?.forEach {
                     Bukkit.getEntity(it)?.let { if (it.isValid) it.remove() }
                 }
             }
@@ -190,7 +193,7 @@ interface EntityHolderRebarBlock {
         private fun onEntityRemove(event: EntityRemoveEvent) {
             if (event.cause == EntityRemoveEvent.Cause.UNLOAD && event.entity.isPersistent) return
             if (event.cause == EntityRemoveEvent.Cause.PLAYER_QUIT) return
-            val blockPos = event.entity.persistentDataContainer.get(blockKey, RebarSerializers.BLOCK_POSITION) ?: return
+            val blockPos = event.entity.persistentDataContainer.get(blockKey) ?: return
             val block = BlockStorage.get(blockPos) as? EntityHolderRebarBlock ?: return
             holders[block]?.entries?.removeIf { it.value == event.entity.uniqueId }
         }
